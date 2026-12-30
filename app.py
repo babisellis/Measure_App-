@@ -1,7 +1,8 @@
 import streamlit as st
 from supabase import create_client
 from PIL import Image, ImageDraw, ImageOps
-import io, time, requests
+from streamlit_image_coordinates import streamlit_image_coordinates
+import io, time, math, requests
 import cv2
 import numpy as np
 
@@ -31,63 +32,48 @@ def download_from_supabase(bucket: str, path: str) -> bytes:
         raise Exception(f"Σφάλμα Λήψης ({resp.status_code}): {resp.text}")
     return resp.content
 
-def detect_a4_paper(pil_img: Image.Image):
+def generate_a4_marker_sheet() -> bytes:
+    """Δημιουργεί έτοιμη σελίδα Α4 (300 DPI) με ArUco Marker ακριβώς 15x15 cm στο κέντρο"""
+    a4_w, a4_h = 2480, 3508  # A4 σε 300 DPI (21.0 x 29.7 cm)
+    marker_px = 1772         # Ακριβώς 15.0 cm σε 300 DPI
+
+    aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    marker_img = cv2.aruco.generateImageMarker(aruco_dict, 0, marker_px)
+
+    sheet = np.ones((a4_h, a4_w), dtype=np.uint8) * 255
+    x_off = (a4_w - marker_px) // 2
+    y_off = (a4_h - marker_px) // 2
+    sheet[y_off:y_off + marker_px, x_off:x_off + marker_px] = marker_img
+
+    pil_sheet = Image.fromarray(sheet).convert("RGB")
+    draw = ImageDraw.Draw(pil_sheet)
+    draw.rectangle([(15, 15), (a4_w - 15, a4_h - 15)], outline=(180, 180, 180), width=4)
+
+    buf = io.BytesIO()
+    pil_sheet.save(buf, format="PNG")
+    return buf.getvalue()
+
+def detect_aruco_marker(pil_img: Image.Image):
+    """Εντοπίζει αυτόματα το ArUco Marker (15.0 cm) και επιστρέφει (px_size, box_points)"""
     img_np = np.array(pil_img)
-    hsv = cv2.cvtColor(img_np, cv2.COLOR_RGB2HSV)
+    gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
 
-    # 1. Αυστηρό φίλτρο λευκού χρώματος (αποκλείει πρόσωπο/δέρμα και έγχρωμα αντικείμενα)
-    lower_white = np.array([0, 0, 175])
-    upper_white = np.array([180, 45, 255])
-    white_mask = cv2.inRange(hsv, lower_white, upper_white)
+    aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    parameters = cv2.aruco.DetectorParameters()
+    detector = cv2.aruco.ArucoDetector(aruco_dict, parameters)
 
-    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
-    white_mask = cv2.morphologyEx(white_mask, cv2.MORPH_CLOSE, kernel)
-    white_mask = cv2.morphologyEx(white_mask, cv2.MORPH_OPEN, kernel)
+    corners, ids, _ = detector.detectMarkers(gray)
+    if ids is not None and len(corners) > 0:
+        pts = corners[0][0]  # 4 γωνίες του τετραγώνου
+        # Μέσος όρος των 4 πλευρών του τετραγώνου σε pixels
+        side1 = math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1])
+        side2 = math.hypot(pts[2][0] - pts[1][0], pts[2][1] - pts[1][1])
+        side3 = math.hypot(pts[3][0] - pts[2][0], pts[3][1] - pts[2][1])
+        side4 = math.hypot(pts[0][0] - pts[3][0], pts[0][1] - pts[3][1])
+        avg_side_px = (side1 + side2 + side3 + side4) / 4.0
+        return avg_side_px, np.int32(pts)
 
-    contours, _ = cv2.findContours(white_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-
-    best_box = None
-    best_score = 0
-    is_vertical = True
-
-    for cnt in contours:
-        area = cv2.contourArea(cnt)
-        # Το Α4 πρέπει να έχει λογικό μέγεθος (όχι κόκκος, όχι ολόκληρος ο τοίχος)
-        if area < 1000 or area > (img_np.shape[0] * img_np.shape[1] * 0.15):
-            continue
-
-        rect = cv2.minAreaRect(cnt)
-        (cx, cy), (rw, rh), angle = rect
-        if rw == 0 or rh == 0:
-            continue
-
-        # 2. Έλεγχος ορθογωνιότητας (αποκλείει οβάλ σχήματα όπως πρόσωπα)
-        rect_area = rw * rh
-        rectangularity = area / rect_area
-        if rectangularity < 0.85:
-            continue
-
-        # 3. Έλεγχος αναλογίας Α4 (29.7 / 21.0 = 1.414)
-        aspect_ratio = max(rw, rh) / min(rw, rh)
-        if 1.28 <= aspect_ratio <= 1.56:
-            # Βαθμολογία βάσει εγγύτητας στο 1.414 και ορθογωνιότητας
-            ratio_diff = abs(aspect_ratio - 1.414)
-            score = rectangularity / (1.0 + ratio_diff * 5.0)
-            if score > best_score:
-                best_score = score
-                box = cv2.boxPoints(rect)
-                best_box = np.int32(box)
-                # Έλεγχος αν είναι κάθετο ή οριζόντιο στην εικόνα
-                x_b, y_b, w_b, h_b = cv2.boundingRect(best_box)
-                is_vertical = h_b >= w_b
-
-    if best_box is not None:
-        y_top = int(np.min(best_box[:, 1]))
-        y_bottom = int(np.max(best_box[:, 1]))
-        return y_top, y_bottom, best_box, is_vertical
-
-    return None, None, None, True
-    
+    return None, None
 
 if "admin_mode" not in st.session_state:
     st.session_state.admin_mode = st.query_params.get("admin") == "1"
@@ -98,12 +84,22 @@ if st.button("🔒" if not st.session_state.admin_mode else "⬅️ Επιστρ
 
 is_admin_route = st.session_state.admin_mode
 
+# ==========================================
+# 1. ΟΘΟΝΗ ΧΡΗΣΤΩΝ (PUBLIC LINK)
+# ==========================================
 if not is_admin_route:
     st.title("📤 Αποστολή Φωτογραφιών")
     st.info(
         "📌 **Οδηγία Λήψης:**\n"
-        "1. Κολλήστε ένα λευκό χαρτί **Α4 κάθετα** στον τοίχο δίπλα σας.\n"
-        "2. Σταθείτε ίσια δίπλα στο χαρτί με την πλάτη στον ίδιο τοίχο και βγάλτε **2 ολόσωμες φωτογραφίες** (ανφάς & προφίλ)."
+        "1. Κατεβάστε και εκτυπώστε τη **Σελίδα Αναφοράς Α4** παρακάτω (χωρίς αλλαγή κλίμακας / 100%).\n"
+        "2. Κολλήστε τη σελίδα στον τοίχο δίπλα σας, σταθείτε ίσια με την πλάτη στον ίδιο τοίχο και βγάλτε **2 ολόσωμες φωτογραφίες** (ανφάς & προφίλ)."
+    )
+
+    st.download_button(
+        label="🖨️ Κατέβασμα Σελίδας Αναφοράς Α4 (Έτοιμη για εκτύπωση)",
+        data=generate_a4_marker_sheet(),
+        file_name="A4_Calibration_Sheet.png",
+        mime="image/png"
     )
 
     with st.form("upload_form"):
@@ -138,6 +134,9 @@ if not is_admin_route:
                 except Exception as e:
                     st.error(f"Αποτυχία αποστολής: {e}")
 
+# ==========================================
+# 2. PRIVATE ADMIN DASHBOARD (AUTO MARKER)
+# ==========================================
 else:
     st.title("🔒 Private Admin Μέτρηση")
     pwd = st.text_input("Κωδικός Πρόσβασης Admin", type="password")
@@ -176,86 +175,103 @@ else:
     st.divider()
 
     view = st.radio("Επιλογή Φωτογραφίας:", ("Ανφάς (Front)", "Προφίλ (Side)"), horizontal=True)
-    axis = st.radio("Τι μετράτε;", ("Κάθετα (Ύψος)", "Οριζόντια (Ώμοι / Βάθος)"), horizontal=True)
     img_path = sub["front_image_path"] if "Ανφάς" in view else sub["side_image_path"]
+
+    if st.session_state.get("current_img") != img_path:
+        st.session_state.current_img = img_path
+        st.session_state.clicks = []
+        st.session_state.last_raw_click = None
+
+    with st.expander("⚙️ Διόρθωση Απόστασης (Προοπτικής)", expanded=False):
+        c1, c2 = st.columns(2)
+        cam_dist = c1.number_input("Απόσταση Κάμερας (cm)", min_value=50.0, max_value=1000.0, value=250.0, step=10.0)
+        offset_cm = c2.number_input("Θέση Ατόμου vs Σελίδα (cm)", min_value=-150.0, max_value=150.0, value=0.0, step=5.0)
 
     img_bytes = download_from_supabase("photos", img_path)
     raw_image = Image.open(io.BytesIO(img_bytes))
     image = ImageOps.exif_transpose(raw_image).convert("RGB")
     
-    max_w = 800
+    max_w = 700
     ratio = max_w / float(image.size[0])
     new_h = int(float(image.size[1]) * ratio)
     image = image.resize((max_w, new_h))
 
-    auto_top, auto_bottom, a4_box, is_vert = detect_a4_paper(image)
-    detected_ref_cm = 29.7 if is_vert else 21.0
+    # Αυτόματος εντοπισμός του ArUco Marker (15.0 cm)
+    marker_px, marker_box = detect_aruco_marker(image)
 
-    if auto_top is not None:
-        st.success(f"🤖 **Το χαρτί Α4 εντοπίστηκε αυτόματα!** ({'Κάθετο: 29,7 cm' if is_vert else 'Οριζόντιο: 21,0 cm'})")
-        manual_override = st.checkbox("Χειροκίνητη διόρθωση γραμμών Α4", value=False)
+    if marker_px is not None:
+        st.success("✅ **Η σελίδα αναφοράς εντοπίστηκε αυτόματα!** (Πράσινο πλαίσιο)")
+        required_clicks = 2
+        steps_guide = [
+            "🔴 **1ο Άγγιγμα:** Πατήστε στην **ΑΡΧΗ** της μέτρησης (π.χ. Κορυφή Κεφαλιού)",
+            "🔴 **2ο Άγγιγμα:** Πατήστε στο **ΤΕΛΟΣ** της μέτρησης (π.χ. Πατούσες)",
+            "✅ **Ολοκληρώθηκε!** Δείτε το αποτέλεσμα κάτω."
+        ]
     else:
-        st.warning("⚠️ Δεν εντοπίστηκε αυτόματα το χαρτί Α4. Ορίστε χειροκίνητα τα όριά του:")
-        manual_override = True
+        st.warning("⚠️ Δεν βρέθηκε ο κωδικός εκτύπωσης (παλιά φωτό). Ενεργοποιήθηκε εφεδρική μέτρηση 4 σημείων:")
+        required_clicks = 4
+        steps_guide = [
+            "🔵 **1ο Άγγιγμα:** Πάνω άκρη χαρτιού Α4 (29,7 cm)",
+            "🔵 **2ο Άγγιγμα:** Κάτω άκρη χαρτιού Α4",
+            "🔴 **3ο Άγγιγμα:** Κορυφή Κεφαλιού / Αρχή μέτρησης",
+            "🔴 **4ο Άγγιγμα:** Πατούσες / Τέλος μέτρησης",
+            "✅ **Ολοκληρώθηκε!**"
+        ]
 
-    with st.expander("⚙️ Διόρθωση Απόστασης (Προοπτικής)", expanded=True):
-        c_ref1, c_ref2 = st.columns(2)
-        cam_dist = c_ref1.number_input("Απόσταση Κάμερας από Α4 (cm)", min_value=50.0, max_value=1000.0, value=250.0, step=10.0)
-        offset_cm = c_ref2.number_input("Θέση Ατόμου vs Α4 (cm)", min_value=-150.0, max_value=150.0, value=0.0, step=5.0)
+    clicks = st.session_state.clicks
+    st.info(steps_guide[min(len(clicks), len(steps_guide) - 1)])
 
-    if manual_override:
-        c_m1, c_m2, c_m3 = st.columns(3)
-        a4_start = c_m1.number_input("🔵 Α4 Πάνω (px)", 0, new_h, auto_top if auto_top else int(new_h * 0.30), step=1)
-        a4_end = c_m2.number_input("🔵 Α4 Κάτω (px)", 0, new_h, auto_bottom if auto_bottom else int(new_h * 0.45), step=1)
-        ref_cm = c_m3.number_input("Ύψος Α4 (cm)", value=detected_ref_cm, step=0.1)
-    else:
-        a4_start = auto_top
-        a4_end = auto_bottom
-        ref_cm = detected_ref_cm
+    b_undo, b_clear = st.columns(2)
 
-    col_b1, col_b2 = st.columns(2)
-    if "Κάθετα" in axis:
-        body_start = col_b1.number_input("🔴 Σώμα Πάνω / Κεφάλι (px)", 0, new_h, int(new_h * 0.10), step=1)
-        body_end = col_b2.number_input("🔴 Σώμα Κάτω / Πατούσες (px)", 0, new_h, int(new_h * 0.90), step=1)
-    else:
-        body_start = col_b1.number_input("🔴 Σώμα Αριστερά (px)", 0, max_w, int(max_w * 0.30), step=1)
-        body_end = col_b2.number_input("🔴 Σώμα Δεξιά (px)", 0, max_w, int(max_w * 0.70), step=1)
-
-    draw = ImageDraw.Draw(image)
-
-    if a4_box is not None and not manual_override:
-        pts = tuple(tuple(p) for p in a4_box)
-        draw.polygon(pts, outline=(0, 230, 80), width=5)
-    else:
-        draw.line(((0, a4_start), (max_w, a4_start)), fill=(0, 120, 255), width=4)
-        draw.line(((0, a4_end), (max_w, a4_end)), fill=(0, 120, 255), width=4)
-
-    if "Κάθετα" in axis:
-        draw.line(((0, body_start), (max_w, body_start)), fill=(255, 40, 40), width=4)
-        draw.line(((0, body_end), (max_w, body_end)), fill=(255, 40, 40), width=4)
-    else:
-        draw.line(((body_start, 0), (body_start, new_h)), fill=(255, 40, 40), width=4)
-        draw.line(((body_end, 0), (body_end, new_h)), fill=(255, 40, 40), width=4)
-
-    a4_px = abs(a4_end - a4_start)
-    body_px = abs(body_end - body_start)
-
-    if a4_px > 0 and body_px > 0:
-        raw_cm = (body_px / a4_px) * ref_cm
-        perspective_factor = max(0.1, (cam_dist - offset_cm) / cam_dist)
-        cm_val = round(raw_cm * perspective_factor, 1)
-
-        st.success(f"📏 Υπολογισμένη Διάσταση: **{cm_val} cm**")
-
-        c1, c2, c3 = st.columns(3)
-        if c1.button("💾 Αποθήκευση Ύψους"):
-            supabase.table("submissions").update({"measured_height_cm": cm_val}).eq("id", sub["id"]).execute()
-            st.rerun()
-        if c2.button("💾 Αποθήκευση Ώμων"):
-            supabase.table("submissions").update({"measured_shoulders_cm": cm_val}).eq("id", sub["id"]).execute()
-            st.rerun()
-        if c3.button("💾 Αποθήκευση Βάθους"):
-            supabase.table("submissions").update({"measured_depth_cm": cm_val}).eq("id", sub["id"]).execute()
-            st.rerun()
-
-    st.image(image, use_container_width=True)
+if b_undo.button("↩️ Αναίρεση") and clicks:
+st.session_state.clicks.pop()
+st.rerun()
+if b_clear.button("🗑️ Καθαρισμός"):
+st.session_state.clicks = []
+st.rerun()
+draw = ImageDraw.Draw(image)
+# Σχεδίαση αυτόματου πράσινου πλαισίου γύρω από το Marker
+if marker_box is not None:
+pts = tuple(tuple(p) for p in marker_box)
+draw.polygon(pts, outline=(0, 230, 80), width=4)
+for i, pt in enumerate(clicks):
+color = (255, 40, 40) if (marker_px is not None or i >= 2) else (0, 120, 255)
+draw.ellipse((pt[0]-7, pt[1]-7, pt[0]+7, pt[1]+7), fill=color, outline=(255, 255, 255), width=2)
+if marker_px is not None and len(clicks) == 2:
+draw.line((clicks[0], clicks[1]), fill=(255, 40, 40), width=4)
+elif marker_px is None:
+if len(clicks) >= 2:
+draw.line((clicks[0], clicks[1]), fill=(0, 120, 255), width=4)
+if len(clicks) >= 4:
+draw.line((clicks[2], clicks[3]), fill=(255, 40, 40), width=4)
+coords = streamlit_image_coordinates(image, key=f"coord_{img_path}")
+if coords is not None:
+pt = (coords["x"], coords["y"])
+if pt != st.session_state.get("last_raw_click") and len(st.session_state.clicks) < required_clicks:
+st.session_state.last_raw_click = pt
+st.session_state.clicks.append(pt)
+st.rerun()
+if len(clicks) == required_clicks:
+if marker_px is not None:
+ref_px = marker_px
+ref_cm = 15.0
+body_px = math.hypot(clicks[1][0] - clicks[0][0], clicks[1][1] - clicks[0][1])
+else:
+ref_px = math.hypot(clicks[1][0] - clicks[0][0], clicks[1][1] - clicks[0][1])
+ref_cm = 29.7
+body_px = math.hypot(clicks[3][0] - clicks[2][0], clicks[3][1] - clicks[2][1])
+if ref_px > 0:
+raw_cm = (body_px / ref_px) * ref_cm
+perspective_factor = max(0.1, (cam_dist - offset_cm) / cam_dist)
+cm_val = round(raw_cm * perspective_factor, 1)
+st.success(f"📏 Υπολογισμένη Διάσταση: {cm_val} cm")
+s1, s2, s3 = st.columns(3)
+if s1.button("💾 Αποθήκευση Ύψους"):
+supabase.table("submissions").update({"measured_height_cm": cm_val}).eq("id", sub["id"]).execute()
+st.rerun()
+if s2.button("💾 Αποθήκευση Ώμων"):
+supabase.table("submissions").update({"measured_shoulders_cm": cm_val}).eq("id", sub["id"]).execute()
+st.rerun()
+if s3.button("💾 Αποθήκευση Βάθους"):
+supabase.table("submissions").update({"measured_depth_cm": cm_val}).eq("id", sub["id"]).execute()
+st.rerun()
