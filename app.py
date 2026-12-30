@@ -82,14 +82,11 @@ if st.button("🔒" if not st.session_state.admin_mode else "⬅️ Επιστρ
 
 is_admin_route = st.session_state.admin_mode
 
-# ==========================================
-# 1. ΟΘΟΝΗ ΧΡΗΣΤΩΝ (PUBLIC LINK)
-# ==========================================
 if not is_admin_route:
     st.title("📤 Αποστολή Φωτογραφιών")
     st.info(
         "📌 **Οδηγία Λήψης:**\n"
-        "1. Κολλήστε ένα λευκό χαρτί **Α4 κάθετα** στον τοίχο δίπλα σας (βάλτε σκούρα ταινία στις 4 γωνίες αν ο τοίχος είναι λευκός).\n"
+        "1. Κολλήστε ένα λευκό χαρτί **Α4 κάθετα** στον τοίχο δίπλα σας.\n"
         "2. Σταθείτε ίσια δίπλα στο χαρτί με την πλάτη στον ίδιο τοίχο και βγάλτε **2 ολόσωμες φωτογραφίες** (ανφάς & προφίλ)."
     )
 
@@ -125,9 +122,6 @@ if not is_admin_route:
                 except Exception as e:
                     st.error(f"Αποτυχία αποστολής: {e}")
 
-# ==========================================
-# 2. PRIVATE ADMIN DASHBOARD
-# ==========================================
 else:
     st.title("🔒 Private Admin Μέτρηση")
     pwd = st.text_input("Κωδικός Πρόσβασης Admin", type="password")
@@ -183,7 +177,7 @@ else:
 
     if auto_top is not None:
         st.success(f"🤖 **Το χαρτί Α4 εντοπίστηκε αυτόματα!** ({'Κάθετο: 29,7 cm' if is_vert else 'Οριζόντιο: 21,0 cm'})")
-        manual_override = st.checkbox("Χειροκίνητη διόρθωση γραμμών Α4 (αν εντοπίστηκε λάθος αντικείμενο)", value=False)
+        manual_override = st.checkbox("Χειροκίνητη διόρθωση γραμμών Α4", value=False)
     else:
         st.warning("⚠️ Δεν εντοπίστηκε αυτόματα το χαρτί Α4. Ορίστε χειροκίνητα τα όριά του:")
         manual_override = True
@@ -191,14 +185,7 @@ else:
     with st.expander("⚙️ Διόρθωση Απόστασης (Προοπτικής)", expanded=True):
         c_ref1, c_ref2 = st.columns(2)
         cam_dist = c_ref1.number_input("Απόσταση Κάμερας από Α4 (cm)", min_value=50.0, max_value=1000.0, value=250.0, step=10.0)
-        offset_cm = c_ref2.number_input(
-            "Θέση Ατόμου vs Α4 (cm)",
-            min_value=-150.0,
-            max_value=150.0,
-            value=0.0,
-            step=5.0,
-            help="Θετικό (+) αν το άτομο είναι ΠΙΟ ΜΠΡΟΣΤΑ από το Α4. Αρνητικό (-) αν είναι ΠΙΟ ΠΙΣΩ."
-        )
+        offset_cm = c_ref2.number_input("Θέση Ατόμου vs Α4 (cm)", min_value=-150.0, max_value=150.0, value=0.0, step=5.0)
 
     if manual_override:
         c_m1, c_m2, c_m3 = st.columns(3)
@@ -224,3 +211,13 @@ else:
         pts = tuple(tuple(p) for p in a4_box)
         draw.polygon(pts, outline=(0, 230, 80), width=5)
     else:
+        draw.line(((0, a4_start), (max_w, a4_start)), fill=(0, 120, 255), width=4)
+        draw.line(((0, a4_end), (max_w, a4_end)), fill=(0, 120, 255), width=4)
+
+    if "Κάθετα" in axis:
+        draw.line(((0, body_start), (max_w, body_start)), fill=(255, 40, 40), width=4)
+        draw.line(((0, body_end), (max_w, body_end)), fill=(255, 40, 40), width=4)
+    else:
+        draw.line(((body_start, 0), (body_start, new_h)), fill=(255, 40, 40), width=4)
+        draw.line(((body_end, 0), (body_end, new_h)), fill=(255, 40, 40), width=4)
+
