@@ -1,6 +1,6 @@
 import streamlit as st
 from supabase import create_client
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 import io, time, requests
 import cv2
 import numpy as np
@@ -40,7 +40,6 @@ def detect_a4_paper(pil_img: Image.Image):
     best_area = 0
     is_vertical = True
 
-    # Συνδυασμός Canny Edge Detection & Adaptive Thresholding για ανοιχτόχρωμους τοίχους
     edges = cv2.Canny(blurred, 30, 120)
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
     closed_edges = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel)
@@ -90,7 +89,7 @@ if not is_admin_route:
     st.title("📤 Αποστολή Φωτογραφιών")
     st.info(
         "📌 **Οδηγία Λήψης:**\n"
-        "1. Κολλήστε ένα λευκό χαρτί **Α4 κάθετα** στον τοίχο δίπλα σας (ιδανικά σε σκουρόχρωμο τοίχο ή πόρτα για να ξεχωρίζει).\n"
+        "1. Κολλήστε ένα λευκό χαρτί **Α4 κάθετα** στον τοίχο δίπλα σας (βάλτε σκούρα ταινία στις 4 γωνίες αν ο τοίχος είναι λευκός).\n"
         "2. Σταθείτε ίσια δίπλα στο χαρτί με την πλάτη στον ίδιο τοίχο και βγάλτε **2 ολόσωμες φωτογραφίες** (ανφάς & προφίλ)."
     )
 
@@ -171,7 +170,8 @@ else:
     img_path = sub["front_image_path"] if "Ανφάς" in view else sub["side_image_path"]
 
     img_bytes = download_from_supabase("photos", img_path)
-    image = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+    raw_image = Image.open(io.BytesIO(img_bytes))
+    image = ImageOps.exif_transpose(raw_image).convert("RGB")
     
     max_w = 800
     ratio = max_w / float(image.size[0])
@@ -185,7 +185,7 @@ else:
         st.success(f"🤖 **Το χαρτί Α4 εντοπίστηκε αυτόματα!** ({'Κάθετο: 29,7 cm' if is_vert else 'Οριζόντιο: 21,0 cm'})")
         manual_override = st.checkbox("Χειροκίνητη διόρθωση γραμμών Α4 (αν εντοπίστηκε λάθος αντικείμενο)", value=False)
     else:
-        st.warning("⚠️ Δεν εντοπίστηκε αυτόματα το χαρτί Α4 (π.χ. λευκός τοίχος). Ορίστε χειροκίνητα τα όριά του:")
+        st.warning("⚠️ Δεν εντοπίστηκε αυτόματα το χαρτί Α4. Ορίστε χειροκίνητα τα όριά του:")
         manual_override = True
 
     with st.expander("⚙️ Διόρθωση Απόστασης (Προοπτικής)", expanded=True):
@@ -222,10 +222,5 @@ else:
 
     if a4_box is not None and not manual_override:
         pts = tuple(tuple(p) for p in a4_box)
-        draw.polygon(pts, outline=(0, 230, 80), width=4)
+        draw.polygon(pts, outline=(0, 230, 80), width=5)
     else:
-        draw.line(((0, a4_start), (max_w, a4_start)), fill=(0, 120, 255), width=3)
-        draw.line(((0, a4_end), (max_w, a4_end)), fill=(0, 120, 255), width=3)
-
-    if "Κάθετα" in axis:
-        draw.line(((0, body_start), (max_w, body_start)), fill=(255, 40, 40), width=3)
