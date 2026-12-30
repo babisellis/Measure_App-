@@ -40,23 +40,29 @@ def detect_a4_paper(pil_img: Image.Image):
     best_area = 0
     is_vertical = True
 
-    for thresh_val in range(160, 240, 15):
-        _, thresh = cv2.threshold(blurred, thresh_val, 255, cv2.THRESH_BINARY)
-        contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    # Συνδυασμός Canny Edge Detection & Adaptive Thresholding για ανοιχτόχρωμους τοίχους
+    edges = cv2.Canny(blurred, 30, 120)
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
+    closed_edges = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel)
+
+    adaptive = cv2.adaptiveThreshold(blurred, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 15, 4)
+
+    for binary_map in (closed_edges, adaptive):
+        contours, _ = cv2.findContours(binary_map, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
         for cnt in contours:
             area = cv2.contourArea(cnt)
-            if area < 800 or area > (img_np.shape[0] * img_np.shape[1] * 0.25):
+            if area < 600 or area > (img_np.shape[0] * img_np.shape[1] * 0.25):
                 continue
 
             peri = cv2.arcLength(cnt, True)
-            approx = cv2.approxPolyDP(cnt, 0.03 * peri, True)
+            approx = cv2.approxPolyDP(cnt, 0.04 * peri, True)
 
             if len(approx) == 4:
                 x, y, w, h = cv2.boundingRect(approx)
                 aspect_ratio = max(w, h) / float(min(w, h)) if min(w, h) > 0 else 0
 
-                if 1.20 <= aspect_ratio <= 1.65 and area > best_area:
+                if 1.15 <= aspect_ratio <= 1.70 and area > best_area:
                     best_area = area
                     best_box = approx.reshape(4, 2)
                     is_vertical = h >= w
