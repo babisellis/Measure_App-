@@ -33,9 +33,8 @@ def download_from_supabase(bucket: str, path: str) -> bytes:
     return resp.content
 
 def generate_a4_marker_sheet() -> bytes:
-    """Δημιουργεί έτοιμη σελίδα Α4 (300 DPI) με ArUco Marker ακριβώς 15x15 cm στο κέντρο"""
-    a4_w, a4_h = 2480, 3508  # A4 σε 300 DPI (21.0 x 29.7 cm)
-    marker_px = 1772         # Ακριβώς 15.0 cm σε 300 DPI
+    a4_w, a4_h = 2480, 3508
+    marker_px = 1772
 
     aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
     marker_img = cv2.aruco.generateImageMarker(aruco_dict, 0, marker_px)
@@ -54,7 +53,6 @@ def generate_a4_marker_sheet() -> bytes:
     return buf.getvalue()
 
 def detect_aruco_marker(pil_img: Image.Image):
-    """Εντοπίζει αυτόματα το ArUco Marker (15.0 cm) και επιστρέφει (px_size, box_points)"""
     img_np = np.array(pil_img)
     gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
 
@@ -64,8 +62,7 @@ def detect_aruco_marker(pil_img: Image.Image):
 
     corners, ids, _ = detector.detectMarkers(gray)
     if ids is not None and len(corners) > 0:
-        pts = corners[0][0]  # 4 γωνίες του τετραγώνου
-        # Μέσος όρος των 4 πλευρών του τετραγώνου σε pixels
+        pts = corners[0][0]
         side1 = math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1])
         side2 = math.hypot(pts[2][0] - pts[1][0], pts[2][1] - pts[1][1])
         side3 = math.hypot(pts[3][0] - pts[2][0], pts[3][1] - pts[2][1])
@@ -84,14 +81,11 @@ if st.button("🔒" if not st.session_state.admin_mode else "⬅️ Επιστρ
 
 is_admin_route = st.session_state.admin_mode
 
-# ==========================================
-# 1. ΟΘΟΝΗ ΧΡΗΣΤΩΝ (PUBLIC LINK)
-# ==========================================
 if not is_admin_route:
     st.title("📤 Αποστολή Φωτογραφιών")
     st.info(
         "📌 **Οδηγία Λήψης:**\n"
-        "1. Κατεβάστε και εκτυπώστε τη **Σελίδα Αναφοράς Α4** παρακάτω (χωρίς αλλαγή κλίμακας / 100%).\n"
+        "1. Κατεβάστε και εκτυπώστε τη **Σελίδα Αναφοράς Α4** παρακάτω (κλίμακα 100%).\n"
         "2. Κολλήστε τη σελίδα στον τοίχο δίπλα σας, σταθείτε ίσια με την πλάτη στον ίδιο τοίχο και βγάλτε **2 ολόσωμες φωτογραφίες** (ανφάς & προφίλ)."
     )
 
@@ -133,10 +127,6 @@ if not is_admin_route:
                     st.success("✅ Επιτυχής αποστολή! Οι φωτογραφίες σας καταχωρήθηκαν.")
                 except Exception as e:
                     st.error(f"Αποτυχία αποστολής: {e}")
-
-# ==========================================
-# 2. PRIVATE ADMIN DASHBOARD (AUTO MARKER)
-# ==========================================
 else:
     st.title("🔒 Private Admin Μέτρηση")
     pwd = st.text_input("Κωδικός Πρόσβασης Admin", type="password")
@@ -179,7 +169,7 @@ else:
 
     if st.session_state.get("current_img") != img_path:
         st.session_state.current_img = img_path
-        st.session_state.clicks = []
+        st.session_state.clicks = list()
         st.session_state.last_raw_click = None
 
     with st.expander("⚙️ Διόρθωση Απόστασης (Προοπτικής)", expanded=False):
@@ -196,32 +186,31 @@ else:
     new_h = int(float(image.size[1]) * ratio)
     image = image.resize((max_w, new_h))
 
-    # Αυτόματος εντοπισμός του ArUco Marker (15.0 cm)
     marker_px, marker_box = detect_aruco_marker(image)
 
     if marker_px is not None:
         st.success("✅ **Η σελίδα αναφοράς εντοπίστηκε αυτόματα!** (Πράσινο πλαίσιο)")
         required_clicks = 2
-        steps_guide = [
+        steps_guide = (
             "🔴 **1ο Άγγιγμα:** Πατήστε στην **ΑΡΧΗ** της μέτρησης (π.χ. Κορυφή Κεφαλιού)",
             "🔴 **2ο Άγγιγμα:** Πατήστε στο **ΤΕΛΟΣ** της μέτρησης (π.χ. Πατούσες)",
             "✅ **Ολοκληρώθηκε!** Δείτε το αποτέλεσμα κάτω."
-        ]
+        )
     else:
-        st.warning("⚠️ Δεν βρέθηκε ο κωδικός εκτύπωσης (παλιά φωτό). Ενεργοποιήθηκε εφεδρική μέτρηση 4 σημείων:")
+        st.warning("⚠️ Δεν βρέθηκε ο κωδικός εκτύπωσης. Ενεργοποιήθηκε μέτρηση 4 σημείων:")
         required_clicks = 4
-        steps_guide = [
+        steps_guide = (
             "🔵 **1ο Άγγιγμα:** Πάνω άκρη χαρτιού Α4 (29,7 cm)",
             "🔵 **2ο Άγγιγμα:** Κάτω άκρη χαρτιού Α4",
             "🔴 **3ο Άγγιγμα:** Κορυφή Κεφαλιού / Αρχή μέτρησης",
             "🔴 **4ο Άγγιγμα:** Πατούσες / Τέλος μέτρησης",
             "✅ **Ολοκληρώθηκε!**"
-        ]
+        )
 
     clicks = st.session_state.clicks
     st.info(steps_guide[min(len(clicks), len(steps_guide) - 1)])
 
-        b_undo, b_clear = st.columns(2)
+    b_undo, b_clear = st.columns(2)
     if b_undo.button("↩️ Αναίρεση") and clicks:
         st.session_state.clicks.pop()
         st.rerun()
