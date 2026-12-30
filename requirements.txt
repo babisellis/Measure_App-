@@ -3,4 +3,4 @@ supabase
 Pillow
 requests
 opencv-contrib-python-headless
-numpy
+streamlit-image-coordinates
