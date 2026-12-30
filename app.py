@@ -33,38 +33,53 @@ def download_from_supabase(bucket: str, path: str) -> bytes:
 
 def detect_a4_paper(pil_img: Image.Image):
     img_np = np.array(pil_img)
-    gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
-    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+    hsv = cv2.cvtColor(img_np, cv2.COLOR_RGB2HSV)
+
+    # 1. Αυστηρό φίλτρο λευκού χρώματος (αποκλείει πρόσωπο/δέρμα και έγχρωμα αντικείμενα)
+    lower_white = np.array([0, 0, 175])
+    upper_white = np.array([180, 45, 255])
+    white_mask = cv2.inRange(hsv, lower_white, upper_white)
+
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+    white_mask = cv2.morphologyEx(white_mask, cv2.MORPH_CLOSE, kernel)
+    white_mask = cv2.morphologyEx(white_mask, cv2.MORPH_OPEN, kernel)
+
+    contours, _ = cv2.findContours(white_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
     best_box = None
-    best_area = 0
+    best_score = 0
     is_vertical = True
 
-    edges = cv2.Canny(blurred, 30, 120)
-    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
-    closed_edges = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel)
+    for cnt in contours:
+        area = cv2.contourArea(cnt)
+        # Το Α4 πρέπει να έχει λογικό μέγεθος (όχι κόκκος, όχι ολόκληρος ο τοίχος)
+        if area < 1000 or area > (img_np.shape[0] * img_np.shape[1] * 0.15):
+            continue
 
-    adaptive = cv2.adaptiveThreshold(blurred, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 15, 4)
+        rect = cv2.minAreaRect(cnt)
+        (cx, cy), (rw, rh), angle = rect
+        if rw == 0 or rh == 0:
+            continue
 
-    for binary_map in (closed_edges, adaptive):
-        contours, _ = cv2.findContours(binary_map, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        # 2. Έλεγχος ορθογωνιότητας (αποκλείει οβάλ σχήματα όπως πρόσωπα)
+        rect_area = rw * rh
+        rectangularity = area / rect_area
+        if rectangularity < 0.85:
+            continue
 
-        for cnt in contours:
-            area = cv2.contourArea(cnt)
-            if area < 600 or area > (img_np.shape[0] * img_np.shape[1] * 0.25):
-                continue
-
-            peri = cv2.arcLength(cnt, True)
-            approx = cv2.approxPolyDP(cnt, 0.04 * peri, True)
-
-            if len(approx) == 4:
-                x, y, w, h = cv2.boundingRect(approx)
-                aspect_ratio = max(w, h) / float(min(w, h)) if min(w, h) > 0 else 0
-
-                if 1.15 <= aspect_ratio <= 1.70 and area > best_area:
-                    best_area = area
-                    best_box = approx.reshape(4, 2)
-                    is_vertical = h >= w
+        # 3. Έλεγχος αναλογίας Α4 (29.7 / 21.0 = 1.414)
+        aspect_ratio = max(rw, rh) / min(rw, rh)
+        if 1.28 <= aspect_ratio <= 1.56:
+            # Βαθμολογία βάσει εγγύτητας στο 1.414 και ορθογωνιότητας
+            ratio_diff = abs(aspect_ratio - 1.414)
+            score = rectangularity / (1.0 + ratio_diff * 5.0)
+            if score > best_score:
+                best_score = score
+                box = cv2.boxPoints(rect)
+                best_box = np.int32(box)
+                # Έλεγχος αν είναι κάθετο ή οριζόντιο στην εικόνα
+                x_b, y_b, w_b, h_b = cv2.boundingRect(best_box)
+                is_vertical = h_b >= w_b
 
     if best_box is not None:
         y_top = int(np.min(best_box[:, 1]))
@@ -72,6 +87,7 @@ def detect_a4_paper(pil_img: Image.Image):
         return y_top, y_bottom, best_box, is_vertical
 
     return None, None, None, True
+    
 
 if "admin_mode" not in st.session_state:
     st.session_state.admin_mode = st.query_params.get("admin") == "1"
