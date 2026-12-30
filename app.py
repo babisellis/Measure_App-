@@ -2,6 +2,8 @@ import streamlit as st
 from supabase import create_client
 from PIL import Image, ImageDraw
 import io, time, requests
+import cv2
+import numpy as np
 
 st.set_page_config(page_title="Body Measure App", layout="centered")
 
@@ -29,6 +31,48 @@ def download_from_supabase(bucket: str, path: str) -> bytes:
         raise Exception(f"Σφάλμα Λήψης ({resp.status_code}): {resp.text}")
     return resp.content
 
+def detect_a4_paper(pil_img: Image.Image):
+    """Εντοπίζει αυτόματα το χαρτί Α4 με OpenCV και επιστρέφει (y_top, y_bottom, box_points, is_vertical)"""
+    img_np = np.array(pil_img)
+    gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
+    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+
+    best_box = None
+    best_area = 0
+    is_vertical = True
+
+    # Δοκιμή διαφορετικών κατωφλίων φωτεινότητας (για λευκό χαρτί Α4)
+    for thresh_val in:
+        _, thresh = cv2.threshold(blurred, thresh_val, 255, cv2.THRESH_BINARY)
+        contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+        for cnt in contours:
+            area = cv2.contourArea(cnt)
+            # Αγνοούμε πολύ μικρά ή τεράστια αντικείμενα
+            if area < 800 or area > (img_np.shape[0] * img_np.shape[1] * 0.25):
+                continue
+
+            peri = cv2.arcLength(cnt, True)
+            approx = cv2.approxPolyDP(cnt, 0.03 * peri, True)
+
+            # Ψάχνουμε για τετράπλευρο (4 γωνίες)
+            if len(approx) == 4:
+                x, y, w, h = cv2.boundingRect(approx)
+                aspect_ratio = max(w, h) / float(min(w, h)) if min(w, h) > 0 else 0
+
+                # Η αναλογία Α4 είναι 29.7 / 21.0 = 1.414 (δεχόμαστε 1.20 έως 1.65 λόγω γωνίας)
+                if 1.20 <= aspect_ratio <= 1.65 and area > best_area:
+                    best_area = area
+                    best_box = approx.reshape(4, 2)
+                    is_vertical = h >= w
+
+    if best_box is not None:
+        y_top = int(np.min(best_box[:, 1]))
+        y_bottom = int(np.max(best_box[:, 1]))
+        return y_top, y_bottom, best_box, is_vertical
+
+    return None, None, None, True
+
 if "admin_mode" not in st.session_state:
     st.session_state.admin_mode = st.query_params.get("admin") == "1"
 
@@ -45,8 +89,8 @@ if not is_admin_route:
     st.title("📤 Αποστολή Φωτογραφιών")
     st.info(
         "📌 **Οδηγία Λήψης:**\n"
-        "1. Κολλήστε ένα λευκό χαρτί **Α4 κάθετα** στον τοίχο δίπλα σας.\n"
-        "2. Σταθείτε ίσια δίπλα στο χαρτί (κατά προτίμηση με την πλάτη στον ίδιο τοίχο) και βγάλτε **2 ολόσωμες φωτογραφίες** (ανφάς & προφίλ)."
+        "1. Κολλήστε ένα λευκό χαρτί **Α4 κάθετα** στον τοίχο δίπλα σας (ιδανικά σε σκουρόχρωμο τοίχο ή πόρτα για να ξεχωρίζει).\n"
+        "2. Σταθείτε ίσια δίπλα στο χαρτί με την πλάτη στον ίδιο τοίχο και βγάλτε **2 ολόσωμες φωτογραφίες** (ανφάς & προφίλ)."
     )
 
     with st.form("upload_form"):
@@ -128,72 +172,51 @@ else:
     img_bytes = download_from_supabase("photos", img_path)
     image = Image.open(io.BytesIO(img_bytes)).convert("RGB")
     
-    # Υψηλότερη ανάλυση καμβά (800px) για μεγαλύτερη ακρίβεια ανά pixel
     max_w = 800
     ratio = max_w / float(image.size[0])
     new_h = int(float(image.size[1]) * ratio)
     image = image.resize((max_w, new_h))
 
-    # Ρυθμίσεις Αναφοράς & Διόρθωσης Βάθους (Προοπτικής)
-    with st.expander("⚙️ Ρυθμίσεις Κλίμακας & Απόστασης (Διόρθωση Προοπτικής)", expanded=True):
-        c_ref1, c_ref2, c_ref3 = st.columns(3)
-        ref_cm = c_ref1.number_input("Ύψος Αναφοράς (cm)", value=29.7, step=0.1, help="29.7 cm για κάθετο Α4, 21.0 cm για οριζόντιο Α4")
-        cam_dist = c_ref2.number_input("Απόσταση Κάμερας (cm)", min_value=50.0, max_value=1000.0, value=250.0, step=10.0, help="Πόσο μακριά ήταν το κινητό από το χαρτί Α4")
-        offset_cm = c_ref3.number_input(
+    # Αυτόματος εντοπισμός Α4
+    auto_top, auto_bottom, a4_box, is_vert = detect_a4_paper(image)
+    detected_ref_cm = 29.7 if is_vert else 21.0
+
+    if auto_top is not None:
+        st.success(f"🤖 **Το χαρτί Α4 εντοπίστηκε αυτόματα!** ({'Κάθετο: 29,7 cm' if is_vert else 'Οριζόντιο: 21,0 cm'})")
+        manual_override = st.checkbox("Χειροκίνητη διόρθωση γραμμών Α4 (αν εντοπίστηκε λάθος αντικείμενο)", value=False)
+    else:
+        st.warning("⚠️ Δεν εντοπίστηκε αυτόματα το χαρτί Α4 (π.χ. λευκός τοίχος). Ορίστε χειροκίνητα τα όριά του:")
+        manual_override = True
+
+    with st.expander("⚙️ Διόρθωση Απόστασης (Προοπτικής)", expanded=True):
+        c_ref1, c_ref2 = st.columns(2)
+        cam_dist = c_ref1.number_input("Απόσταση Κάμερας από Α4 (cm)", min_value=50.0, max_value=1000.0, value=250.0, step=10.0)
+        offset_cm = c_ref2.number_input(
             "Θέση Ατόμου vs Α4 (cm)",
             min_value=-150.0,
             max_value=150.0,
             value=0.0,
             step=5.0,
-            help="Θετικό (+) αν το άτομο είναι ΠΙΟ ΜΠΡΟΣΤΑ από το Α4 (προς την κάμερα). Αρνητικό (-) αν είναι ΠΙΟ ΠΙΣΩ."
+            help="Θετικό (+) αν το άτομο είναι ΠΙΟ ΜΠΡΟΣΤΑ από το Α4. Αρνητικό (-) αν είναι ΠΙΟ ΠΙΣΩ."
         )
 
-    st.markdown("🔵 **Μπλε γραμμές:** Πάνω & Κάτω άκρο Α4 | 🔴 **Κόκκινες γραμμές:** Όρια Σώματος")
-
-    col_s1, col_s2 = st.columns(2)
-    with col_s1:
-        a4_start = st.number_input("🔵 Α4 Πάνω (px)", 0, new_h, int(new_h * 0.30), step=1)
-        a4_end = st.number_input("🔵 Α4 Κάτω (px)", 0, new_h, int(new_h * 0.45), step=1)
-    with col_s2:
-        if "Κάθετα" in axis:
-            body_start = st.number_input("🔴 Σώμα Πάνω / Κεφάλι (px)", 0, new_h, int(new_h * 0.10), step=1)
-            body_end = st.number_input("🔴 Σώμα Κάτω / Πατούσες (px)", 0, new_h, int(new_h * 0.90), step=1)
-        else:
-            body_start = st.number_input("🔴 Σώμα Αριστερά (px)", 0, max_w, int(max_w * 0.30), step=1)
-            body_end = st.number_input("🔴 Σώμα Δεξιά (px)", 0, max_w, int(max_w * 0.70), step=1)
-
-    # Σχεδίαση γραμμών-οδηγών πάνω στην εικόνα
-    draw = ImageDraw.Draw(image)
-    draw.line([(0, a4_start), (max_w, a4_start)], fill=(0, 120, 255), width=3)
-    draw.line([(0, a4_end), (max_w, a4_end)], fill=(0, 120, 255), width=3)
-
-    if "Κάθετα" in axis:
-        draw.line([(0, body_start), (max_w, body_start)], fill=(255, 40, 40), width=3)
-        draw.line([(0, body_end), (max_w, body_end)], fill=(255, 40, 40), width=3)
+    if manual_override:
+        c_m1, c_m2, c_m3 = st.columns(3)
+        a4_start = c_m1.number_input("🔵 Α4 Πάνω (px)", 0, new_h, auto_top if auto_top else int(new_h * 0.30), step=1)
+        a4_end = c_m2.number_input("🔵 Α4 Κάτω (px)", 0, new_h, auto_bottom if auto_bottom else int(new_h * 0.45), step=1)
+        ref_cm = c_m3.number_input("Ύψος Α4 (cm)", value=detected_ref_cm, step=0.1)
     else:
-        draw.line([(body_start, 0), (body_start, new_h)], fill=(255, 40, 40), width=3)
-        draw.line([(body_end, 0), (body_end, new_h)], fill=(255, 40, 40), width=3)
+        a4_start = auto_top
+        a4_end = auto_bottom
+        ref_cm = detected_ref_cm
 
-    st.image(image, use_container_width=True)
+    col_b1, col_b2 = st.columns(2)
+    if "Κάθετα" in axis:
+        body_start = col_b1.number_input("🔴 Σώμα Πάνω / Κεφάλι (px)", 0, new_h, int(new_h * 0.10), step=1)
+        body_end = col_b2.number_input("🔴 Σώμα Κάτω / Πατούσες (px)", 0, new_h, int(new_h * 0.90), step=1)
+    else:
+        body_start = col_b1.number_input("🔴 Σώμα Αριστερά (px)", 0, max_w, int(max_w * 0.30), step=1)
+        body_end = col_b2.number_input("🔴 Σώμα Δεξιά (px)", 0, max_w, int(max_w * 0.70), step=1)
 
-    a4_px = abs(a4_end - a4_start)
-    body_px = abs(body_end - body_start)
-
-    if a4_px > 0 and body_px > 0:
-        raw_cm = (body_px / a4_px) * ref_cm
-        # Εφαρμογή διόρθωσης βάθους (προοπτικής)
-        perspective_factor = max(0.1, (cam_dist - offset_cm) / cam_dist)
-        cm_val = round(raw_cm * perspective_factor, 1)
-
-        st.success(f"📏 Υπολογισμένη Διάσταση: **{cm_val} cm** *(χωρίς διόρθωση βάθους: {round(raw_cm, 1)} cm)*")
-
-        c1, c2, c3 = st.columns(3)
-        if c1.button("💾 Αποθήκευση Ύψους"):
-            supabase.table("submissions").update({"measured_height_cm": cm_val}).eq("id", sub["id"]).execute()
-            st.rerun()
-        if c2.button("💾 Αποθήκευση Ώμων"):
-            supabase.table("submissions").update({"measured_shoulders_cm": cm_val}).eq("id", sub["id"]).execute()
-            st.rerun()
-        if c3.button("💾 Αποθήκευση Βάθους"):
-            supabase.table("submissions").update({"measured_depth_cm": cm_val}).eq("id", sub["id"]).execute()
-            st.rerun()
+    # Σχεδίαση πάνω στην εικόνα
+    draw = ImageDraw.Draw(image)
