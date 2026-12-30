@@ -42,8 +42,8 @@ if not is_admin_route:
                     front_path = f"{clean_id}/{ts}_front.jpg"
                     side_path = f"{clean_id}/{ts}_side.jpg"
 
-                    supabase.storage.from_("photos").upload(front_path, front_img.getvalue())
-                    supabase.storage.from_("photos").upload(side_path, side_img.getvalue())
+                    supabase.storage.from_("photos").upload(front_path, front_img.getvalue(), file_options={"content-type": "image/jpeg"})
+supabase.storage.from_("photos").upload(side_path, side_img.getvalue(), file_options={"content-type": "image/jpeg"})
 
                     supabase.table("submissions").insert({
                         "user_identifier": clean_id,
