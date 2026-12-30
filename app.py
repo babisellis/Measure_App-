@@ -1,8 +1,7 @@
 import streamlit as st
 from supabase import create_client
-from streamlit_drawable_canvas import st_canvas
-from PIL import Image
-import io, time, math, requests
+from PIL import Image, ImageDraw
+import io, time, requests
 
 st.set_page_config(page_title="Body Measure App", layout="centered")
 
@@ -24,10 +23,7 @@ def upload_to_supabase(bucket: str, path: str, file_bytes: bytes, mime_type: str
 
 def download_from_supabase(bucket: str, path: str) -> bytes:
     dl_url = f"{url}/storage/v1/object/{bucket}/{path}"
-    headers = {
-        "Authorization": f"Bearer {key}",
-        "apikey": key
-    }
+    headers = {"Authorization": f"Bearer {key}", "apikey": key}
     resp = requests.get(dl_url, headers=headers)
     if resp.status_code != 200:
         raise Exception(f"Σφάλμα Λήψης ({resp.status_code}): {resp.text}")
@@ -86,7 +82,7 @@ if not is_admin_route:
                     st.error(f"Αποτυχία αποστολής: {e}")
 
 # ==========================================
-# 2. PRIVATE ADMIN DASHBOARD (/?admin=1)
+# 2. PRIVATE ADMIN DASHBOARD
 # ==========================================
 else:
     st.title("🔒 Private Admin Μέτρηση")
@@ -126,54 +122,58 @@ else:
     st.divider()
 
     view = st.radio("Επιλογή Φωτογραφίας:", ["Ανφάς (Front)", "Προφίλ (Side)"], horizontal=True)
+    axis = st.radio("Τι μετράτε;", ["Κάθετα (Ύψος)", "Οριζόντια (Ώμοι / Βάθος)"], horizontal=True)
     img_path = sub["front_image_path"] if "Ανφάς" in view else sub["side_image_path"]
 
     img_bytes = download_from_supabase("photos", img_path)
-    image = Image.open(io.BytesIO(img_bytes))
+    image = Image.open(io.BytesIO(img_bytes)).convert("RGB")
     
     max_w = 500
     ratio = max_w / float(image.size[0])
     new_h = int(float(image.size[1]) * ratio)
     image = image.resize((max_w, new_h))
 
-    st.markdown(
-        "**Οδηγία Μέτρησης:**\n"
-        "1. Τραβήξτε **1η γραμμή** πάνω στο ύψος του χαρτιού Α4 (`29,7 cm`).\n"
-        "2. Τραβήξτε **2η γραμμή** πάνω στο σώμα (ύψος, ώμους ή βάθος)."
-    )
-    
-    canvas_result = st_canvas(
-        fill_color="rgba(255, 0, 0, 0.3)",
-        stroke_width=3,
-        stroke_color="#00FF00",
-        background_image=image,
-        update_streamlit=True,
-        height=new_h,
-        width=max_w,
-        drawing_mode="line",
-        key=f"canvas_{img_path}",
-    )
+    st.markdown("🔵 **Μπλε γραμμές:** Πάνω & Κάτω άκρο χαρτιού Α4 (`29,7 cm`) | 🔴 **Κόκκινες γραμμές:** Όρια Σώματος")
 
-    if canvas_result.json_data is not None:
-        objects = canvas_result.json_data["objects"]
-        if len(objects) >= 2:
-            def line_len(obj):
-                return math.hypot(obj["x2"] - obj["x1"], obj["y2"] - obj["y1"])
-            
-            a4_px = line_len(objects[0])
-            body_px = line_len(objects[1])
-            
-            if a4_px > 0:
-                cm_val = round((body_px / a4_px) * 29.7, 1)
-                st.success(f"📏 Υπολογισμένη Διάσταση: **{cm_val} cm**")
+    col_s1, col_s2 = st.columns(2)
+    with col_s1:
+        a4_start, a4_end = st.slider("🔵 Χαρτί Α4 (Πάνω - Κάτω)", 0, new_h, (int(new_h*0.3), int(new_h*0.5)))
+    with col_s2:
+        if "Κάθετα" in axis:
+            body_start, body_end = st.slider("🔴 Σώμα (Κεφάλι - Πατούσες)", 0, new_h, (int(new_h*0.1), int(new_h*0.9)))
+        else:
+            body_start, body_end = st.slider("🔴 Σώμα (Αριστερά - Δεξιά)", 0, max_w, (int(max_w*0.3), int(max_w*0.7)))
 
-                c1, c2, c3 = st.columns(3)
-                if c1.button("💾 Αποθήκευση Ύψους"):
-                    supabase.table("submissions").update({"measured_height_cm": cm_val}).eq("id", sub["id"]).execute()
-                    st.rerun()
-                if c2.button("💾 Αποθήκευση Ώμων"):
-                    supabase.table("submissions").update({"measured_shoulders_cm": cm_val}).eq("id", sub["id"]).execute()
-                    st.rerun()
-                if c3.button("💾 Αποθήκευση Βάθους"):
-                    supabase.table("submissions").update({"measured_depth_cm": cm_val}).eq("id", sub["id"]).execute()
-                    st.rerun()
+    # Σχεδίαση γραμμών-οδηγών πάνω στην εικόνα
+    draw = ImageDraw.Draw(image)
+    # Μπλε γραμμές Α4 (πάντα κάθετη μέτρηση ύψους Α4)
+    draw.line([(0, a4_start), (max_w, a4_start)], fill=(0, 120, 255), width=3)
+    draw.line([(0, a4_end), (max_w, a4_end)], fill=(0, 120, 255), width=3)
+
+    # Κόκκινες γραμμές σώματος
+    if "Κάθετα" in axis:
+        draw.line([(0, body_start), (max_w, body_start)], fill=(255, 40, 40), width=3)
+        draw.line([(0, body_end), (max_w, body_end)], fill=(255, 40, 40), width=3)
+    else:
+        draw.line([(body_start, 0), (body_start, new_h)], fill=(255, 40, 40), width=3)
+        draw.line([(body_end, 0), (body_end, new_h)], fill=(255, 40, 40), width=3)
+
+    st.image(image, use_container_width=True)
+
+    a4_px = abs(a4_end - a4_start)
+    body_px = abs(body_end - body_start)
+
+    if a4_px > 0 and body_px > 0:
+        cm_val = round((body_px / a4_px) * 29.7, 1)
+        st.success(f"📏 Υπολογισμένη Διάσταση: **{cm_val} cm**")
+
+        c1, c2, c3 = st.columns(3)
+        if c1.button("💾 Αποθήκευση Ύψους"):
+            supabase.table("submissions").update({"measured_height_cm": cm_val}).eq("id", sub["id"]).execute()
+            st.rerun()
+        if c2.button("💾 Αποθήκευση Ώμων"):
+            supabase.table("submissions").update({"measured_shoulders_cm": cm_val}).eq("id", sub["id"]).execute()
+            st.rerun()
+        if c3.button("💾 Αποθήκευση Βάθους"):
+            supabase.table("submissions").update({"measured_depth_cm": cm_val}).eq("id", sub["id"]).execute()
+            st.rerun()
