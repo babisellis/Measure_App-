@@ -33,7 +33,14 @@ def download_from_supabase(bucket: str, path: str) -> bytes:
         raise Exception(f"Σφάλμα Λήψης ({resp.status_code}): {resp.text}")
     return resp.content
 
-is_admin_route = st.query_params.get("admin") == "1"
+if "admin_mode" not in st.session_state:
+    st.session_state.admin_mode = st.query_params.get("admin") == "1"
+
+if st.button("🔒" if not st.session_state.admin_mode else "⬅️ Επιστροφή"):
+    st.session_state.admin_mode = not st.session_state.admin_mode
+    st.rerun()
+
+is_admin_route = st.session_state.admin_mode
 
 # ==========================================
 # 1. ΟΘΟΝΗ ΧΡΗΣΤΩΝ (PUBLIC LINK)
