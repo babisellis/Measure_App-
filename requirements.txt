@@ -1,4 +1,6 @@
 streamlit
 supabase
 Pillow
-Requests
+requests
+opencv-python-headless
+numpy
