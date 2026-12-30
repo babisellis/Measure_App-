@@ -46,7 +46,7 @@ if not is_admin_route:
     st.info(
         "📌 **Οδηγία Λήψης:**\n"
         "1. Κολλήστε ένα λευκό χαρτί **Α4 κάθετα** στον τοίχο δίπλα σας.\n"
-        "2. Σταθείτε ίσια δίπλα στο χαρτί και βγάλτε **2 ολόσωμες φωτογραφίες** (μία ανφάς και μία προφίλ)."
+        "2. Σταθείτε ίσια δίπλα στο χαρτί (κατά προτίμηση με την πλάτη στον ίδιο τοίχο) και βγάλτε **2 ολόσωμες φωτογραφίες** (ανφάς & προφίλ)."
     )
 
     with st.form("upload_form"):
@@ -128,29 +128,45 @@ else:
     img_bytes = download_from_supabase("photos", img_path)
     image = Image.open(io.BytesIO(img_bytes)).convert("RGB")
     
-    max_w = 500
+    # Υψηλότερη ανάλυση καμβά (800px) για μεγαλύτερη ακρίβεια ανά pixel
+    max_w = 800
     ratio = max_w / float(image.size[0])
     new_h = int(float(image.size[1]) * ratio)
     image = image.resize((max_w, new_h))
 
-    st.markdown("🔵 **Μπλε γραμμές:** Πάνω & Κάτω άκρο χαρτιού Α4 (`29,7 cm`) | 🔴 **Κόκκινες γραμμές:** Όρια Σώματος")
+    # Ρυθμίσεις Αναφοράς & Διόρθωσης Βάθους (Προοπτικής)
+    with st.expander("⚙️ Ρυθμίσεις Κλίμακας & Απόστασης (Διόρθωση Προοπτικής)", expanded=True):
+        c_ref1, c_ref2, c_ref3 = st.columns(3)
+        ref_cm = c_ref1.number_input("Ύψος Αναφοράς (cm)", value=29.7, step=0.1, help="29.7 cm για κάθετο Α4, 21.0 cm για οριζόντιο Α4")
+        cam_dist = c_ref2.number_input("Απόσταση Κάμερας (cm)", min_value=50.0, max_value=1000.0, value=250.0, step=10.0, help="Πόσο μακριά ήταν το κινητό από το χαρτί Α4")
+        offset_cm = c_ref3.number_input(
+            "Θέση Ατόμου vs Α4 (cm)",
+            min_value=-150.0,
+            max_value=150.0,
+            value=0.0,
+            step=5.0,
+            help="Θετικό (+) αν το άτομο είναι ΠΙΟ ΜΠΡΟΣΤΑ από το Α4 (προς την κάμερα). Αρνητικό (-) αν είναι ΠΙΟ ΠΙΣΩ."
+        )
+
+    st.markdown("🔵 **Μπλε γραμμές:** Πάνω & Κάτω άκρο Α4 | 🔴 **Κόκκινες γραμμές:** Όρια Σώματος")
 
     col_s1, col_s2 = st.columns(2)
     with col_s1:
-        a4_start, a4_end = st.slider("🔵 Χαρτί Α4 (Πάνω - Κάτω)", 0, new_h, (int(new_h*0.3), int(new_h*0.5)))
+        a4_start = st.number_input("🔵 Α4 Πάνω (px)", 0, new_h, int(new_h * 0.30), step=1)
+        a4_end = st.number_input("🔵 Α4 Κάτω (px)", 0, new_h, int(new_h * 0.45), step=1)
     with col_s2:
         if "Κάθετα" in axis:
-            body_start, body_end = st.slider("🔴 Σώμα (Κεφάλι - Πατούσες)", 0, new_h, (int(new_h*0.1), int(new_h*0.9)))
+            body_start = st.number_input("🔴 Σώμα Πάνω / Κεφάλι (px)", 0, new_h, int(new_h * 0.10), step=1)
+            body_end = st.number_input("🔴 Σώμα Κάτω / Πατούσες (px)", 0, new_h, int(new_h * 0.90), step=1)
         else:
-            body_start, body_end = st.slider("🔴 Σώμα (Αριστερά - Δεξιά)", 0, max_w, (int(max_w*0.3), int(max_w*0.7)))
+            body_start = st.number_input("🔴 Σώμα Αριστερά (px)", 0, max_w, int(max_w * 0.30), step=1)
+            body_end = st.number_input("🔴 Σώμα Δεξιά (px)", 0, max_w, int(max_w * 0.70), step=1)
 
     # Σχεδίαση γραμμών-οδηγών πάνω στην εικόνα
     draw = ImageDraw.Draw(image)
-    # Μπλε γραμμές Α4 (πάντα κάθετη μέτρηση ύψους Α4)
     draw.line([(0, a4_start), (max_w, a4_start)], fill=(0, 120, 255), width=3)
     draw.line([(0, a4_end), (max_w, a4_end)], fill=(0, 120, 255), width=3)
 
-    # Κόκκινες γραμμές σώματος
     if "Κάθετα" in axis:
         draw.line([(0, body_start), (max_w, body_start)], fill=(255, 40, 40), width=3)
         draw.line([(0, body_end), (max_w, body_end)], fill=(255, 40, 40), width=3)
@@ -164,8 +180,12 @@ else:
     body_px = abs(body_end - body_start)
 
     if a4_px > 0 and body_px > 0:
-        cm_val = round((body_px / a4_px) * 29.7, 1)
-        st.success(f"📏 Υπολογισμένη Διάσταση: **{cm_val} cm**")
+        raw_cm = (body_px / a4_px) * ref_cm
+        # Εφαρμογή διόρθωσης βάθους (προοπτικής)
+        perspective_factor = max(0.1, (cam_dist - offset_cm) / cam_dist)
+        cm_val = round(raw_cm * perspective_factor, 1)
+
+        st.success(f"📏 Υπολογισμένη Διάσταση: **{cm_val} cm** *(χωρίς διόρθωση βάθους: {round(raw_cm, 1)} cm)*")
 
         c1, c2, c3 = st.columns(3)
         if c1.button("💾 Αποθήκευση Ύψους"):
