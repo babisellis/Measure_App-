@@ -221,3 +221,25 @@ else:
         draw.line(((body_start, 0), (body_start, new_h)), fill=(255, 40, 40), width=4)
         draw.line(((body_end, 0), (body_end, new_h)), fill=(255, 40, 40), width=4)
 
+    a4_px = abs(a4_end - a4_start)
+    body_px = abs(body_end - body_start)
+
+    if a4_px > 0 and body_px > 0:
+        raw_cm = (body_px / a4_px) * ref_cm
+        perspective_factor = max(0.1, (cam_dist - offset_cm) / cam_dist)
+        cm_val = round(raw_cm * perspective_factor, 1)
+
+        st.success(f"📏 Υπολογισμένη Διάσταση: **{cm_val} cm**")
+
+        c1, c2, c3 = st.columns(3)
+        if c1.button("💾 Αποθήκευση Ύψους"):
+            supabase.table("submissions").update({"measured_height_cm": cm_val}).eq("id", sub["id"]).execute()
+            st.rerun()
+        if c2.button("💾 Αποθήκευση Ώμων"):
+            supabase.table("submissions").update({"measured_shoulders_cm": cm_val}).eq("id", sub["id"]).execute()
+            st.rerun()
+        if c3.button("💾 Αποθήκευση Βάθους"):
+            supabase.table("submissions").update({"measured_depth_cm": cm_val}).eq("id", sub["id"]).execute()
+            st.rerun()
+
+    st.image(image, use_container_width=True)
