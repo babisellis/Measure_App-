@@ -41,26 +41,22 @@ def detect_a4_paper(pil_img: Image.Image):
     best_area = 0
     is_vertical = True
 
-    # Δοκιμή διαφορετικών κατωφλίων φωτεινότητας (για λευκό χαρτί Α4)
     for thresh_val in:
         _, thresh = cv2.threshold(blurred, thresh_val, 255, cv2.THRESH_BINARY)
         contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
         for cnt in contours:
             area = cv2.contourArea(cnt)
-            # Αγνοούμε πολύ μικρά ή τεράστια αντικείμενα
             if area < 800 or area > (img_np.shape[0] * img_np.shape[1] * 0.25):
                 continue
 
             peri = cv2.arcLength(cnt, True)
             approx = cv2.approxPolyDP(cnt, 0.03 * peri, True)
 
-            # Ψάχνουμε για τετράπλευρο (4 γωνίες)
             if len(approx) == 4:
                 x, y, w, h = cv2.boundingRect(approx)
                 aspect_ratio = max(w, h) / float(min(w, h)) if min(w, h) > 0 else 0
 
-                # Η αναλογία Α4 είναι 29.7 / 21.0 = 1.414 (δεχόμαστε 1.20 έως 1.65 λόγω γωνίας)
                 if 1.20 <= aspect_ratio <= 1.65 and area > best_area:
                     best_area = area
                     best_box = approx.reshape(4, 2)
@@ -177,7 +173,6 @@ else:
     new_h = int(float(image.size[1]) * ratio)
     image = image.resize((max_w, new_h))
 
-    # Αυτόματος εντοπισμός Α4
     auto_top, auto_bottom, a4_box, is_vert = detect_a4_paper(image)
     detected_ref_cm = 29.7 if is_vert else 21.0
 
@@ -218,5 +213,12 @@ else:
         body_start = col_b1.number_input("🔴 Σώμα Αριστερά (px)", 0, max_w, int(max_w * 0.30), step=1)
         body_end = col_b2.number_input("🔴 Σώμα Δεξιά (px)", 0, max_w, int(max_w * 0.70), step=1)
 
-    # Σχεδίαση πάνω στην εικόνα
     draw = ImageDraw.Draw(image)
+
+    if a4_box is not None and not manual_override:
+        pts = [tuple(p) for p in a4_box]
+        draw.polygon(pts, outline=(0, 230, 80), width=4)
+    else:
+        draw.line([(0, a4_start), (max_w, a4_start)], fill=(0, 120, 255), width=3)
+        draw.line([(0, a4_end), (max_w, a4_end)], fill=(0, 120, 255), width=3)
+
