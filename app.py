@@ -2,13 +2,36 @@ import streamlit as st
 from supabase import create_client
 from streamlit_drawable_canvas import st_canvas
 from PIL import Image
-import io, time, math
+import io, time, math, requests
 
 st.set_page_config(page_title="Body Measure App", layout="centered")
 
-url = st.secrets["SUPABASE_URL"]
+url = st.secrets["SUPABASE_URL"].rstrip("/")
 key = st.secrets["SUPABASE_KEY"]
 supabase = create_client(url, key)
+
+def upload_to_supabase(bucket: str, path: str, file_bytes: bytes, mime_type: str):
+    upload_url = f"{url}/storage/v1/object/{bucket}/{path}"
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "apikey": key,
+        "Content-Type": mime_type or "image/jpeg",
+        "x-upsert": "true"
+    }
+    resp = requests.post(upload_url, headers=headers, data=file_bytes)
+    if resp.status_code not in (200, 201):
+        raise Exception(f"Σφάλμα Storage ({resp.status_code}): {resp.text}")
+
+def download_from_supabase(bucket: str, path: str) -> bytes:
+    dl_url = f"{url}/storage/v1/object/{bucket}/{path}"
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "apikey": key
+    }
+    resp = requests.get(dl_url, headers=headers)
+    if resp.status_code != 200:
+        raise Exception(f"Σφάλμα Λήψης ({resp.status_code}): {resp.text}")
+    return resp.content
 
 is_admin_route = st.query_params.get("admin") == "1"
 
@@ -34,27 +57,26 @@ if not is_admin_route:
             if not user_id or not front_img or not side_img:
                 st.error("⚠️ Παρακαλώ συμπληρώστε το όνομα/κωδικό και ανεβάστε και τις 2 φωτογραφίες.")
             else:
-                with st.spinner("Γίνεται ασφαλής αποστολή..."):
-                    ts = int(time.time())
-                    clean_id = "".join(c for c in user_id.strip().lower() if c.isalnum() or c in "_-") or "user"
-                    front_path = f"{clean_id}/{ts}_front.jpg"
-                    side_path = f"{clean_id}/{ts}_side.jpg"
+                try:
+                    with st.spinner("Γίνεται ασφαλής αποστολή..."):
+                        ts = int(time.time())
+                        clean_id = "".join(c for c in user_id.strip().lower() if c.isalnum() or c in "_-") or "user"
+                        front_path = f"{clean_id}/{ts}_front.jpg"
+                        side_path = f"{clean_id}/{ts}_side.jpg"
 
-                    supabase.storage.from_("photos").upload(
-                        front_path, front_img.getvalue(), file_options={"content-type": "image/jpeg"}
-                    )
-                    supabase.storage.from_("photos").upload(
-                        side_path, side_img.getvalue(), file_options={"content-type": "image/jpeg"}
-                    )
+                        upload_to_supabase("photos", front_path, front_img.getvalue(), front_img.type)
+                        upload_to_supabase("photos", side_path, side_img.getvalue(), side_img.type)
 
-                    supabase.table("submissions").insert({
-                        "user_identifier": user_id.strip(),
-                        "known_height_cm": known_height if known_height > 0 else None,
-                        "front_image_path": front_path,
-                        "side_image_path": side_path
-                    }).execute()
+                        supabase.table("submissions").insert({
+                            "user_identifier": user_id.strip(),
+                            "known_height_cm": known_height if known_height > 0 else None,
+                            "front_image_path": front_path,
+                            "side_image_path": side_path
+                        }).execute()
 
-                st.success("✅ Επιτυχής αποστολή! Οι φωτογραφίες σας καταχωρήθηκαν.")
+                    st.success("✅ Επιτυχής αποστολή! Οι φωτογραφίες σας καταχωρήθηκαν.")
+                except Exception as e:
+                    st.error(f"Αποτυχία αποστολής: {e}")
 
 # ==========================================
 # 2. PRIVATE ADMIN DASHBOARD (/?admin=1)
@@ -99,7 +121,7 @@ else:
     view = st.radio("Επιλογή Φωτογραφίας:", ["Ανφάς (Front)", "Προφίλ (Side)"], horizontal=True)
     img_path = sub["front_image_path"] if "Ανφάς" in view else sub["side_image_path"]
 
-    img_bytes = supabase.storage.from_("photos").download(img_path)
+    img_bytes = download_from_supabase("photos", img_path)
     image = Image.open(io.BytesIO(img_bytes))
     
     max_w = 500
