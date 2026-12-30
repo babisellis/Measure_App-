@@ -221,57 +221,65 @@ else:
     clicks = st.session_state.clicks
     st.info(steps_guide[min(len(clicks), len(steps_guide) - 1)])
 
-    b_undo, b_clear = st.columns(2)
+        b_undo, b_clear = st.columns(2)
+    if b_undo.button("↩️ Αναίρεση") and clicks:
+        st.session_state.clicks.pop()
+        st.rerun()
+    if b_clear.button("🗑️ Καθαρισμός"):
+        st.session_state.clicks = list()
+        st.rerun()
 
-if b_undo.button("↩️ Αναίρεση") and clicks:
-st.session_state.clicks.pop()
-st.rerun()
-if b_clear.button("🗑️ Καθαρισμός"):
-st.session_state.clicks = []
-st.rerun()
-draw = ImageDraw.Draw(image)
-# Σχεδίαση αυτόματου πράσινου πλαισίου γύρω από το Marker
-if marker_box is not None:
-pts = tuple(tuple(p) for p in marker_box)
-draw.polygon(pts, outline=(0, 230, 80), width=4)
-for i, pt in enumerate(clicks):
-color = (255, 40, 40) if (marker_px is not None or i >= 2) else (0, 120, 255)
-draw.ellipse((pt[0]-7, pt[1]-7, pt[0]+7, pt[1]+7), fill=color, outline=(255, 255, 255), width=2)
-if marker_px is not None and len(clicks) == 2:
-draw.line((clicks[0], clicks[1]), fill=(255, 40, 40), width=4)
-elif marker_px is None:
-if len(clicks) >= 2:
-draw.line((clicks[0], clicks[1]), fill=(0, 120, 255), width=4)
-if len(clicks) >= 4:
-draw.line((clicks[2], clicks[3]), fill=(255, 40, 40), width=4)
-coords = streamlit_image_coordinates(image, key=f"coord_{img_path}")
-if coords is not None:
-pt = (coords["x"], coords["y"])
-if pt != st.session_state.get("last_raw_click") and len(st.session_state.clicks) < required_clicks:
-st.session_state.last_raw_click = pt
-st.session_state.clicks.append(pt)
-st.rerun()
-if len(clicks) == required_clicks:
-if marker_px is not None:
-ref_px = marker_px
-ref_cm = 15.0
-body_px = math.hypot(clicks[1][0] - clicks[0][0], clicks[1][1] - clicks[0][1])
-else:
-ref_px = math.hypot(clicks[1][0] - clicks[0][0], clicks[1][1] - clicks[0][1])
-ref_cm = 29.7
-body_px = math.hypot(clicks[3][0] - clicks[2][0], clicks[3][1] - clicks[2][1])
-if ref_px > 0:
-raw_cm = (body_px / ref_px) * ref_cm
-perspective_factor = max(0.1, (cam_dist - offset_cm) / cam_dist)
-cm_val = round(raw_cm * perspective_factor, 1)
-st.success(f"📏 Υπολογισμένη Διάσταση: {cm_val} cm")
-s1, s2, s3 = st.columns(3)
-if s1.button("💾 Αποθήκευση Ύψους"):
-supabase.table("submissions").update({"measured_height_cm": cm_val}).eq("id", sub["id"]).execute()
-st.rerun()
-if s2.button("💾 Αποθήκευση Ώμων"):
-supabase.table("submissions").update({"measured_shoulders_cm": cm_val}).eq("id", sub["id"]).execute()
-st.rerun()
-if s3.button("💾 Αποθήκευση Βάθους"):
-supabase.table("submissions").update({"measured_depth_cm": cm_val}).eq("id", sub["id"]).execute()
-st.rerun()
+    draw = ImageDraw.Draw(image)
+
+    if marker_box is not None:
+        pts = tuple(tuple(p) for p in marker_box)
+        draw.polygon(pts, outline=(0, 230, 80), width=4)
+
+    for i, pt in enumerate(clicks):
+        color = (255, 40, 40) if (marker_px is not None or i >= 2) else (0, 120, 255)
+        draw.ellipse((pt[0]-7, pt[1]-7, pt[0]+7, pt[1]+7), fill=color, outline=(255, 255, 255), width=2)
+
+    if marker_px is not None and len(clicks) == 2:
+        draw.line((clicks[0], clicks[1]), fill=(255, 40, 40), width=4)
+    elif marker_px is None:
+        if len(clicks) >= 2:
+            draw.line((clicks[0], clicks[1]), fill=(0, 120, 255), width=4)
+        if len(clicks) >= 4:
+            draw.line((clicks[2], clicks[3]), fill=(255, 40, 40), width=4)
+
+    coords = streamlit_image_coordinates(image, key=f"coord_{img_path}")
+
+    if coords is not None:
+        pt = (coords["x"], coords["y"])
+        if pt != st.session_state.get("last_raw_click") and len(st.session_state.clicks) < required_clicks:
+            st.session_state.last_raw_click = pt
+            st.session_state.clicks.append(pt)
+            st.rerun()
+
+    if len(clicks) == required_clicks:
+        if marker_px is not None:
+            ref_px = marker_px
+            ref_cm = 15.0
+            body_px = math.hypot(clicks[1][0] - clicks[0][0], clicks[1][1] - clicks[0][1])
+        else:
+            ref_px = math.hypot(clicks[1][0] - clicks[0][0], clicks[1][1] - clicks[0][1])
+            ref_cm = 29.7
+            body_px = math.hypot(clicks[3][0] - clicks[2][0], clicks[3][1] - clicks[2][1])
+
+        if ref_px > 0:
+            raw_cm = (body_px / ref_px) * ref_cm
+            perspective_factor = max(0.1, (cam_dist - offset_cm) / cam_dist)
+            cm_val = round(raw_cm * perspective_factor, 1)
+
+            st.success(f"📏 Υπολογισμένη Διάσταση: **{cm_val} cm**")
+
+            s1, s2, s3 = st.columns(3)
+            if s1.button("💾 Αποθήκευση Ύψους"):
+                supabase.table("submissions").update({"measured_height_cm": cm_val}).eq("id", sub["id"]).execute()
+                st.rerun()
+            if s2.button("💾 Αποθήκευση Ώμων"):
+                supabase.table("submissions").update({"measured_shoulders_cm": cm_val}).eq("id", sub["id"]).execute()
+                st.rerun()
+            if s3.button("💾 Αποθήκευση Βάθους"):
+                supabase.table("submissions").update({"measured_depth_cm": cm_val}).eq("id", sub["id"]).execute()
+                st.rerun()
