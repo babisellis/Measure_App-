@@ -32,7 +32,6 @@ def download_from_supabase(bucket: str, path: str) -> bytes:
     return resp.content
 
 def detect_a4_paper(pil_img: Image.Image):
-    """Εντοπίζει αυτόματα το χαρτί Α4 με OpenCV και επιστρέφει (y_top, y_bottom, box_points, is_vertical)"""
     img_np = np.array(pil_img)
     gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
     blurred = cv2.GaussianBlur(gray, (5, 5), 0)
@@ -41,7 +40,7 @@ def detect_a4_paper(pil_img: Image.Image):
     best_area = 0
     is_vertical = True
 
-    for thresh_val in:
+    for thresh_val in range(160, 240, 15):
         _, thresh = cv2.threshold(blurred, thresh_val, 255, cv2.THRESH_BINARY)
         contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
@@ -92,8 +91,8 @@ if not is_admin_route:
     with st.form("upload_form"):
         user_id = st.text_input("Όνομα ή Κωδικός Χρήστη *")
         known_height = st.number_input("Γνωστό Ύψος σε cm (Προαιρετικό - για 1η φορά)", min_value=0.0, max_value=250.0, step=0.5)
-        front_img = st.file_uploader("1. Φωτογραφία Ανφάς (Μπροστά) *", type=["jpg", "jpeg", "png"])
-        side_img = st.file_uploader("2. Φωτογραφία Προφίλ (Πλάγια) *", type=["jpg", "jpeg", "png"])
+        front_img = st.file_uploader("1. Φωτογραφία Ανφάς (Μπροστά) *", type=("jpg", "jpeg", "png"))
+        side_img = st.file_uploader("2. Φωτογραφία Προφίλ (Πλάγια) *", type=("jpg", "jpeg", "png"))
         submitted = st.form_submit_button("Αποστολή Φωτογραφιών")
 
         if submitted:
@@ -161,8 +160,8 @@ else:
     st.write(f"**Ώμοι:** {sub['measured_shoulders_cm'] or '-'} cm | **Βάθος (Προφίλ):** {sub['measured_depth_cm'] or '-'} cm")
     st.divider()
 
-    view = st.radio("Επιλογή Φωτογραφίας:", ["Ανφάς (Front)", "Προφίλ (Side)"], horizontal=True)
-    axis = st.radio("Τι μετράτε;", ["Κάθετα (Ύψος)", "Οριζόντια (Ώμοι / Βάθος)"], horizontal=True)
+    view = st.radio("Επιλογή Φωτογραφίας:", ("Ανφάς (Front)", "Προφίλ (Side)"), horizontal=True)
+    axis = st.radio("Τι μετράτε;", ("Κάθετα (Ύψος)", "Οριζόντια (Ώμοι / Βάθος)"), horizontal=True)
     img_path = sub["front_image_path"] if "Ανφάς" in view else sub["side_image_path"]
 
     img_bytes = download_from_supabase("photos", img_path)
@@ -216,9 +215,11 @@ else:
     draw = ImageDraw.Draw(image)
 
     if a4_box is not None and not manual_override:
-        pts = [tuple(p) for p in a4_box]
+        pts = tuple(tuple(p) for p in a4_box)
         draw.polygon(pts, outline=(0, 230, 80), width=4)
     else:
-        draw.line([(0, a4_start), (max_w, a4_start)], fill=(0, 120, 255), width=3)
-        draw.line([(0, a4_end), (max_w, a4_end)], fill=(0, 120, 255), width=3)
+        draw.line(((0, a4_start), (max_w, a4_start)), fill=(0, 120, 255), width=3)
+        draw.line(((0, a4_end), (max_w, a4_end)), fill=(0, 120, 255), width=3)
 
+    if "Κάθετα" in axis:
+        draw.line(((0, body_start), (max_w, body_start)), fill=(255, 40, 40), width=3)
