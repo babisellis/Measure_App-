@@ -6,12 +6,10 @@ import io, time, math
 
 st.set_page_config(page_title="Body Measure App", layout="centered")
 
-# Σύνδεση με Supabase από τα Secrets
 url = st.secrets["SUPABASE_URL"]
 key = st.secrets["SUPABASE_KEY"]
 supabase = create_client(url, key)
 
-# Έλεγχος αν ανοίξατε το κρυφό link Admin (/?admin=1)
 is_admin_route = st.query_params.get("admin") == "1"
 
 # ==========================================
@@ -38,15 +36,19 @@ if not is_admin_route:
             else:
                 with st.spinner("Γίνεται ασφαλής αποστολή..."):
                     ts = int(time.time())
-                    clean_id = user_id.strip().lower()
+                    clean_id = "".join(c for c in user_id.strip().lower() if c.isalnum() or c in "_-") or "user"
                     front_path = f"{clean_id}/{ts}_front.jpg"
                     side_path = f"{clean_id}/{ts}_side.jpg"
 
-                    supabase.storage.from_("photos").upload(front_path, front_img.getvalue(), file_options={"content-type": "image/jpeg"})
-supabase.storage.from_("photos").upload(side_path, side_img.getvalue(), file_options={"content-type": "image/jpeg"})
+                    supabase.storage.from_("photos").upload(
+                        front_path, front_img.getvalue(), file_options={"content-type": "image/jpeg"}
+                    )
+                    supabase.storage.from_("photos").upload(
+                        side_path, side_img.getvalue(), file_options={"content-type": "image/jpeg"}
+                    )
 
                     supabase.table("submissions").insert({
-                        "user_identifier": clean_id,
+                        "user_identifier": user_id.strip(),
                         "known_height_cm": known_height if known_height > 0 else None,
                         "front_image_path": front_path,
                         "side_image_path": side_path
@@ -76,7 +78,6 @@ else:
     selected_label = st.selectbox("Επιλέξτε Υποβολή Χρήστη:", list(options.keys()))
     sub = options[selected_label]
 
-    # Εύρεση παλαιότερης υποβολής του ίδιου χρήστη για σύγκριση
     user_history = [s for s in subs if s["user_identifier"] == sub["user_identifier"]]
     user_history.sort(key=lambda x: x["created_at"])
     first_sub = user_history[0]
@@ -98,11 +99,9 @@ else:
     view = st.radio("Επιλογή Φωτογραφίας:", ["Ανφάς (Front)", "Προφίλ (Side)"], horizontal=True)
     img_path = sub["front_image_path"] if "Ανφάς" in view else sub["side_image_path"]
 
-    # Κατέβασμα εικόνας από το ιδιωτικό bucket
     img_bytes = supabase.storage.from_("photos").download(img_path)
     image = Image.open(io.BytesIO(img_bytes))
     
-    # Προσαρμογή μεγέθους για οθόνη κινητού/PC
     max_w = 500
     ratio = max_w / float(image.size[0])
     new_h = int(float(image.size[1]) * ratio)
